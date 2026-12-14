@@ -1,0 +1,210 @@
+{
+  "version": 1,
+  "target": "chng_driver",
+  "image": {
+    "input": "ls2025",
+    "step": null,
+    "bands": [
+      "swir1",
+      "nir",
+      "red"
+    ],
+    "stretch": {
+      "mode": "dataset",
+      "low": 2.0,
+      "high": 98.0,
+      "min": null,
+      "max": null
+    },
+    "gamma": 1.0,
+    "brightness": 0,
+    "contrast": 0
+  },
+  "presets": {
+    "True colour": {
+      "input": "ls2025",
+      "step": null,
+      "bands": [
+        "red",
+        "green",
+        "blue"
+      ],
+      "stretch": {
+        "mode": "dataset",
+        "low": 2.0,
+        "high": 98.0,
+        "min": null,
+        "max": null
+      },
+      "gamma": 1.0,
+      "brightness": 0,
+      "contrast": 0
+    },
+    "SWIR/NIR/Red": {
+      "input": "ls2025",
+      "step": null,
+      "bands": [
+        "swir1",
+        "nir",
+        "red"
+      ],
+      "stretch": {
+        "mode": "dataset",
+        "low": 2.0,
+        "high": 98.0,
+        "min": null,
+        "max": null
+      },
+      "gamma": 1.0,
+      "brightness": 0,
+      "contrast": 0
+    },
+    "NIR/Red/Green": {
+      "input": "ls2025",
+      "step": null,
+      "bands": [
+        "nir",
+        "red",
+        "green"
+      ],
+      "stretch": {
+        "mode": "dataset",
+        "low": 2.0,
+        "high": 98.0,
+        "min": null,
+        "max": null
+      },
+      "gamma": 1.0,
+      "brightness": 0,
+      "contrast": 0
+    },
+    "NIR/SWIR/Red": {
+      "input": "ls2025",
+      "step": null,
+      "bands": [
+        "nir",
+        "swir1",
+        "red"
+      ],
+      "stretch": {
+        "mode": "dataset",
+        "low": 2.0,
+        "high": 98.0,
+        "min": null,
+        "max": null
+      },
+      "gamma": 1.0,
+      "brightness": 0,
+      "contrast": 0
+    }
+  },
+  "active_preset": "SWIR/NIR/Red",
+  "overlays": [
+    {
+      "input": "gmw",
+      "band": "chng_2025",
+      "style": "paletted",
+      "palette": {
+        "0": "none",
+        "1": "#ff0000",
+        "2": "#00b0ff",
+        "3": "none"
+      },
+      "visible": true,
+      "opacity": 0.8,
+      "min": null,
+      "max": null
+    },
+    {
+      "input": "gmw",
+      "band": "n_mng_yrs_1985_2024",
+      "style": "grey",
+      "palette": {},
+      "visible": false,
+      "opacity": 0.6,
+      "min": 0,
+      "max": 40
+    }
+  ],
+  "dataset_stats": {},
+  "label_opacity": 0.6,
+  "label_transparent_classes": [
+    0
+  ],
+  "show_auto_label": false,
+  "show_current_label": false,
+  "show_preview": true,
+  "show_chip_boundary": true,
+  "basemap": {
+    "enabled": false,
+    "name": "Esri World Imagery",
+    "url": "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+    "zmax": 19
+  },
+  "zoom_margin": 0.05,
+  "edit_mask": {
+    "enabled": true,
+    "input": "gmw",
+    "band": "chng_2025",
+    "rules": [
+      {
+        "values": [
+          1
+        ],
+        "classes": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ]
+      },
+      {
+        "values": [
+          2
+        ],
+        "classes": [
+          8,
+          9,
+          10,
+          11
+        ]
+      }
+    ],
+    "other_classes": [
+      0
+    ],
+    "require_values": [
+      1,
+      2
+    ]
+  },
+  "patch_source": {
+    "kind": "input",
+    "input": "gmw",
+    "band": "chng_2025"
+  },
+  "connectivity": 8,
+  "auto_advance": true,
+  "unlabelled_accept": "warn",
+  "unlabelled_colour": "#ff00ff",
+  "quick_notes": [
+    "cloud",
+    "misregistration",
+    "not real change",
+    "mixed drivers"
+  ],
+  "exclude_reasons": [
+    "cloud",
+    "bad data",
+    "misregistration",
+    "duplicate"
+  ],
+  "filters": {
+    "status": "all",
+    "active_only": true,
+    "sql": ""
+  }
+}
