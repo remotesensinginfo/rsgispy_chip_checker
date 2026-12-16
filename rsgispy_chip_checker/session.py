@@ -83,6 +83,7 @@ class ChipState:
         self.chip = chip
         self.crs = QgsCoordinateReferenceSystem(chip.proj_code)
         self.image_path: Optional[str] = None
+        self.image_step: Optional[int] = None
         self.auto: Optional[burn.RasterChip] = None
         self.current: Optional[burn.RasterChip] = None
         self.mask_band: Optional[np.ndarray] = None
@@ -300,12 +301,28 @@ class ReviewSession(QObject):
             "current": self.ds.resolve(rec.label_path),
         }
         if mask.get("enabled") and mask.get("input"):
-            out["mask"] = self.ds.input_path(rec.chip_id, mask["input"], None,
+            out["mask"] = self.ds.input_path(rec.chip_id, mask["input"], mask.get("step"),
                                              rec.valid_start, rec.valid_end)
         if patch.get("kind") == "input" and patch.get("input"):
-            out["patch"] = self.ds.input_path(rec.chip_id, patch["input"], None,
+            out["patch"] = self.ds.input_path(rec.chip_id, patch["input"], patch.get("step"),
                                               rec.valid_start, rec.valid_end)
         return out
+
+    def _resolve_image(self, rec: LabelRecord) -> Tuple[Optional[str], Optional[int]]:
+        img = self.cfg.get("image", {})
+        if not img.get("input"):
+            return None, None
+        row = self.ds.input_row(rec.chip_id, img["input"], img.get("step"),
+                                rec.valid_start, rec.valid_end)
+        if not row:
+            return None, None
+        return self.ds.resolve(row["path"]), row.get("step")
+
+    def reload_image(self) -> None:
+        """Update the image path and step for the current chip after display changes."""
+        if self.state is None:
+            return
+        self.state.image_path, self.state.image_step = self._resolve_image(self.state.rec)
 
     def _load_state(self) -> None:
         rec = self.current
@@ -317,7 +334,7 @@ class ReviewSession(QObject):
             raise ReviewError(f"Chip '{rec.chip_id}' is not in the chips layer.")
         state = ChipState(rec, chip)
         paths = self._paths_for(rec)
-        state.image_path = paths.get("image")
+        state.image_path, state.image_step = self._resolve_image(rec)
         try:
             state.auto = self.cache.get(paths.get("auto"))
         except (IOError, RuntimeError) as err:

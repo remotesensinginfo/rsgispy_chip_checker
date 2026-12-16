@@ -293,7 +293,10 @@ class ChipLayers:
         if not state.image_path:
             return
         inp = self.session.ds.inputs.get(img.get("input"))
-        lyr = self._raster(state.image_path, f"{img.get('input')} {state.rec.chip_id}")
+        name = f"{img.get('input')} {state.rec.chip_id}"
+        if inp is not None and inp.steps > 1 and state.image_step is not None:
+            name = f"{img.get('input')} ({inp.step_name(int(state.image_step))}) {state.rec.chip_id}"
+        lyr = self._raster(state.image_path, name)
         if lyr is None or inp is None:
             return
         bands = [inp.band_index(b) for b in img.get("bands") or [1]]
@@ -323,8 +326,8 @@ class ChipLayers:
             inp = sess.ds.inputs.get(ovl.get("input"))
             if inp is None:
                 continue
-            path = sess.ds.input_path(state.rec.chip_id, inp.name, None, state.rec.valid_start,
-                                      state.rec.valid_end)
+            path = sess.ds.input_path(state.rec.chip_id, inp.name, ovl.get("step"),
+                                      state.rec.valid_start, state.rec.valid_end)
             if not path:
                 continue
             band = inp.band_index(ovl.get("band") or 1)

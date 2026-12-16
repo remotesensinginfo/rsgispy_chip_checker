@@ -31,7 +31,7 @@ from qgis.PyQt.QtWidgets import (
 from .. import burn
 from ..compat import enum, qt
 from ..config import UNLABELLED_ACCEPT
-from ..dataset import ChipDataset
+from ..dataset import ChipDataset, ChipDatasetError, InputInfo
 
 STRETCH_MODES = [("dataset", "Dataset-wide percentiles (consistent between chips)"),
                  ("per_chip", "Percentiles of each chip"),
@@ -136,10 +136,8 @@ class SettingsDialog(QDialog):
         self.input_combo.addItems(list(self.ds.inputs.keys()))
         self.input_combo.currentTextChanged.connect(self._input_changed)
         form.addRow("Input:", self.input_combo)
-        self.step_spin = QSpinBox()
-        self.step_spin.setRange(-1, 999)
-        self.step_spin.setSpecialValueText("auto (label period)")
-        form.addRow("Step:", self.step_spin)
+        self.step_combo = QComboBox()
+        form.addRow("Step:", self.step_combo)
         self.band_combos = []
         brow = QHBoxLayout()
         for colour in ("Red", "Green", "Blue"):
@@ -235,6 +233,24 @@ class SettingsDialog(QDialog):
         lay.addStretch(1)
         return wid
 
+    def _populate_steps(self, inp: Optional[InputInfo], selected: Any = None) -> None:
+        self.step_combo.clear()
+        self.step_combo.addItem("auto (label period)", None)
+        if inp is not None:
+            for idx in range(inp.steps):
+                self.step_combo.addItem(inp.step_label(idx), idx)
+            self.step_combo.setEnabled(inp.steps > 1)
+        else:
+            self.step_combo.setEnabled(False)
+        target = None
+        if selected is not None and inp is not None:
+            try:
+                target = inp.step_index(selected)
+            except ChipDatasetError:
+                target = None
+        pos = self.step_combo.findData(target)
+        self.step_combo.setCurrentIndex(max(pos, 0))
+
     def _input_changed(self, name: str) -> None:
         inp = self.ds.inputs.get(name)
         names = [b.name for b in inp.bands] if inp else []
@@ -244,6 +260,7 @@ class SettingsDialog(QDialog):
             cmb.addItems(names if i == 0 else [NONE_BAND] + names)
             if cur in names:
                 cmb.setCurrentText(cur)
+        self._populate_steps(inp, self.step_combo.currentData())
         self._show_stats()
 
     def _load_image(self, img: Dict[str, Any]) -> None:
@@ -256,7 +273,7 @@ class SettingsDialog(QDialog):
                 cmb.setCurrentText(str(bands[i]))
             elif i > 0:
                 cmb.setCurrentText(NONE_BAND)
-        self.step_spin.setValue(-1 if img.get("step") is None else int(img["step"]))
+        self._populate_steps(self.ds.inputs.get(self.input_combo.currentText()), img.get("step"))
         stretch = img.get("stretch", {})
         idx = self.stretch_combo.findData(stretch.get("mode", "per_chip"))
         self.stretch_combo.setCurrentIndex(max(idx, 0))
@@ -276,7 +293,7 @@ class SettingsDialog(QDialog):
             bands = bands[:1]
         return {
             "input": self.input_combo.currentText(),
-            "step": None if self.step_spin.value() < 0 else self.step_spin.value(),
+            "step": self.step_combo.currentData(),
             "bands": bands,
             "stretch": {"mode": self.stretch_combo.currentData(), "low": self.low_spin.value(),
                         "high": self.high_spin.value(),

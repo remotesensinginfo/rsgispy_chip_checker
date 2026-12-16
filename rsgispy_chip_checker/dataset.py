@@ -49,6 +49,18 @@ class BandInfo:
     offset: Optional[float] = None
 
 
+def _parse_steps(raw: Any) -> Tuple[int, List[str]]:
+    """Parse ``dataset.json`` input ``steps`` (an int count or list of step names)."""
+    if isinstance(raw, (list, tuple)):
+        names = [str(s) for s in raw]
+        return (len(names), names) if names else (1, ["0"])
+    if raw is None or isinstance(raw, bool) or raw == "" or raw == 0:
+        n_steps = 1
+    else:
+        n_steps = max(1, int(raw))
+    return n_steps, [str(i) for i in range(n_steps)]
+
+
 @dataclass
 class InputInfo:
     name: str
@@ -57,6 +69,38 @@ class InputInfo:
     nodata: Optional[float]
     steps: int
     bands: List[BandInfo]
+    step_names: List[str] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        if not self.step_names:
+            self.step_names = [str(i) for i in range(max(1, int(self.steps)))]
+
+    def step_index(self, step: Any) -> Optional[int]:
+        """0-based step index from a step name or number (``None`` -> ``None``)."""
+        if step is None:
+            return None
+        if isinstance(step, int) and not isinstance(step, bool):
+            if 0 <= step < self.steps:
+                return step
+            raise ChipDatasetError(f"Input '{self.name}' has no step '{step}'.")
+        text = str(step)
+        if text in self.step_names:
+            return self.step_names.index(text)
+        if text.isdigit():
+            idx = int(text)
+            if 0 <= idx < self.steps:
+                return idx
+        raise ChipDatasetError(f"Input '{self.name}' has no step '{step}'.")
+
+    def step_name(self, index: int) -> str:
+        if 0 <= index < len(self.step_names):
+            return self.step_names[index]
+        return str(index)
+
+    def step_label(self, index: int) -> str:
+        """Display label for a step (``name (step i)`` when named, else ``i``)."""
+        name = self.step_name(index)
+        return str(index) if name == str(index) else f"{name} (step {index})"
 
     def band_index(self, band: Any) -> int:
         """1-based band index from a band name, common name or number."""
@@ -256,14 +300,17 @@ class ChipDataset:
         for name, ispec in (self.spec.get("inputs") or {}).items():
             bands = []
             for i, bnd in enumerate(ispec.get("bands") or [], start=1):
+                if isinstance(bnd, str):
+                    bnd = {"name": bnd}
                 bands.append(BandInfo(index=i, name=bnd.get("name", f"b{i}"),
                                       common_name=bnd.get("common_name"),
                                       scale=_to_float(bnd.get("scale")),
                                       offset=_to_float(bnd.get("offset"))))
+            n_steps, step_names = _parse_steps(ispec.get("steps", 1))
             self.inputs[name] = InputInfo(name=name, description=ispec.get("description", ""),
                                           dtype=ispec.get("dtype", ""),
                                           nodata=_to_float(ispec.get("nodata")),
-                                          steps=int(ispec.get("steps", 1) or 1), bands=bands)
+                                          steps=n_steps, bands=bands, step_names=step_names)
         self.targets: Dict[str, TargetInfo] = {}
         for name, tspec in (self.spec.get("targets") or {}).items():
             classes = [ClassInfo(value=int(c["value"]), name=str(c.get("name", c["value"])),
@@ -411,19 +458,21 @@ class ChipDataset:
                 f'ORDER BY step, variant', (chip_id, input_name)).fetchall()
         return [dict(zip(want, r)) for r in rows]
 
-    def input_path(self, chip_id: str, input_name: str, step: Optional[int] = None,
-                   valid_start: Optional[str] = None,
-                   valid_end: Optional[str] = None) -> Optional[str]:
+    def input_row(self, chip_id: str, input_name: str, step: Optional[Any] = None,
+                  valid_start: Optional[str] = None,
+                  valid_end: Optional[str] = None) -> Optional[Dict[str, Any]]:
         """
-        The file of an input chip. With several steps/variants: the step
-        given, else the variant whose acquisition overlaps the label period
-        (closest to its middle), else the first.
+        The ``chip_inputs`` row selected for an input chip. With several
+        steps/variants: the step given, else the variant whose acquisition
+        overlaps the label period (closest to its middle), else the first.
         """
         rows = [r for r in self.chip_input_paths(chip_id, input_name) if r.get("path")]
         if not rows:
             return None
         if step is not None:
-            sel = [r for r in rows if r.get("step") == step]
+            inp = self.inputs.get(input_name)
+            step_idx = inp.step_index(step) if inp is not None else int(step)
+            sel = [r for r in rows if r.get("step") == step_idx]
             rows = sel or rows
         if len(rows) > 1 and valid_start and valid_end:
             def _gap(r):
@@ -433,7 +482,18 @@ class ChipDataset:
                     return 0
                 return 1
             rows = sorted(rows, key=_gap)
-        return self.resolve(rows[0]["path"])
+        return rows[0]
+
+    def input_path(self, chip_id: str, input_name: str, step: Optional[Any] = None,
+                   valid_start: Optional[str] = None,
+                   valid_end: Optional[str] = None) -> Optional[str]:
+        """
+        The file of an input chip. With several steps/variants: the step
+        given, else the variant whose acquisition overlaps the label period
+        (closest to its middle), else the first.
+        """
+        row = self.input_row(chip_id, input_name, step, valid_start, valid_end)
+        return self.resolve(row["path"]) if row else None
 
     def review_history(self, target: str, label_id: str) -> List[Dict[str, Any]]:
         if not self.has_table("review_log"):

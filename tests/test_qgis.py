@@ -148,5 +148,168 @@ class PluginTests(unittest.TestCase):
         self.assertTrue(os.path.isfile(os.path.join(self.root, "review", "chipreview.json")))
 
 
+@unittest.skipIf(QgsApplication is None, "QGIS is not available")
+class MultiStepPluginTests(unittest.TestCase):
+    def setUp(self):
+        import json  # pylint: disable=import-outside-toplevel
+        import tempfile  # pylint: disable=import-outside-toplevel
+        from osgeo import ogr, osr  # pylint: disable=import-outside-toplevel
+        from rsgispy_chip_checker import burn  # pylint: disable=import-outside-toplevel
+        sys.path.insert(0, os.path.dirname(__file__))
+        from qgis_iface import FakeIface  # pylint: disable=import-outside-toplevel
+        from rsgispy_chip_checker.plugin import ChipCheckerPlugin  # pylint: disable=import-outside-toplevel
+
+        self.tmp = tempfile.TemporaryDirectory(prefix="chip_checker_multistep_")
+        self.root = self.tmp.name
+        os.makedirs(os.path.join(self.root, "inputs", "landsat"))
+        os.makedirs(os.path.join(self.root, "labels", "cls", "auto"))
+
+        spec = {
+            "type": "rsgispy_chip_dataset",
+            "id": "multistep_test",
+            "index": "chips.gpkg",
+            "index_crs": "EPSG:4326",
+            "inputs": {
+                "landsat": {
+                    "dtype": "uint16",
+                    "nodata": 0,
+                    "steps": ["1990", "2000", "2025"],
+                    "bands": [
+                        {"name": "Blue", "common_name": "blue"},
+                        {"name": "Green", "common_name": "green"},
+                        {"name": "Red", "common_name": "red"},
+                        {"name": "NIR", "common_name": "nir"},
+                    ],
+                }
+            },
+            "targets": {
+                "cls": {
+                    "task": "segmentation",
+                    "nodata": 255,
+                    "ignore_value": 255,
+                    "classes": [{"value": 1, "name": "loss", "colour": "#e69f00"}],
+                }
+            },
+        }
+        with open(os.path.join(self.root, "dataset.json"), "w", encoding="utf-8") as fh:
+            json.dump(spec, fh)
+
+        gt = (500000.0, 30.0, 0.0, 1000000.0, 0.0, -30.0)
+        wkt = burn.srs_wkt("EPSG:32632")
+        for s in range(3):
+            base = np.arange(1, 65, dtype=np.uint16).reshape(1, 8, 8)
+            arr = np.repeat(base, 4, axis=0) + (s + 1) * 100
+            burn.write_geotiff(
+                os.path.join(self.root, "inputs", "landsat", f"c1_s{s}.tif"),
+                arr, gt, wkt, 0,
+            )
+        lbl = np.full((1, 8, 8), 1, dtype=np.uint8)
+        burn.write_geotiff(
+            os.path.join(self.root, "labels", "cls", "auto", "c1_1.tif"),
+            lbl, gt, wkt, 255,
+        )
+
+        gpkg_path = os.path.join(self.root, "chips.gpkg")
+        drv = ogr.GetDriverByName("GPKG")
+        ds_ogr = drv.CreateDataSource(gpkg_path)
+        srs = osr.SpatialReference()
+        srs.ImportFromEPSG(4326)
+        poly = ogr.CreateGeometryFromWkt("POLYGON((9 9, 9.01 9, 9.01 9.01, 9 9.01, 9 9))")
+
+        chips = ds_ogr.CreateLayer("chips", srs, ogr.wkbMultiPolygon)
+        for name, ftype in (("chip_id", ogr.OFTString), ("proj_code", ogr.OFTString),
+                            ("proj_xmin", ogr.OFTReal), ("proj_ymin", ogr.OFTReal),
+                            ("proj_xmax", ogr.OFTReal), ("proj_ymax", ogr.OFTReal),
+                            ("width", ogr.OFTInteger), ("height", ogr.OFTInteger),
+                            ("active", ogr.OFTInteger)):
+            chips.CreateField(ogr.FieldDefn(name, ftype))
+        feat = ogr.Feature(chips.GetLayerDefn())
+        feat.SetGeometry(ogr.ForceToMultiPolygon(poly))
+        for k, v in (("chip_id", "c1"), ("proj_code", "EPSG:32632"),
+                     ("proj_xmin", 500000.0), ("proj_ymin", 999760.0),
+                     ("proj_xmax", 500240.0), ("proj_ymax", 1000000.0),
+                     ("width", 8), ("height", 8), ("active", 1)):
+            feat.SetField(k, v)
+        chips.CreateFeature(feat)
+
+        tgt = ds_ogr.CreateLayer("target_cls", srs, ogr.wkbMultiPolygon)
+        for name, ftype in (("label_id", ogr.OFTString), ("chip_id", ogr.OFTString),
+                            ("status", ogr.OFTString), ("valid_start", ogr.OFTString),
+                            ("valid_end", ogr.OFTString), ("priority", ogr.OFTReal),
+                            ("label_path", ogr.OFTString), ("auto_label_path", ogr.OFTString)):
+            tgt.CreateField(ogr.FieldDefn(name, ftype))
+        feat = ogr.Feature(tgt.GetLayerDefn())
+        feat.SetGeometry(ogr.ForceToMultiPolygon(poly))
+        for k, v in (("label_id", "c1_1"), ("chip_id", "c1"), ("status", "unchecked"),
+                     ("valid_start", "1985-01-01"), ("valid_end", "2025-12-31"),
+                     ("label_path", "labels/cls/auto/c1_1.tif"),
+                     ("auto_label_path", "labels/cls/auto/c1_1.tif")):
+            feat.SetField(k, v)
+        tgt.CreateFeature(feat)
+
+        edits = ds_ogr.CreateLayer("label_edits", srs, ogr.wkbMultiPolygon)
+        for name, ftype in (("target", ogr.OFTString), ("value", ogr.OFTReal),
+                            ("label_id", ogr.OFTString), ("valid_start", ogr.OFTString),
+                            ("valid_end", ogr.OFTString), ("editor", ogr.OFTString),
+                            ("created", ogr.OFTString)):
+            edits.CreateField(ogr.FieldDefn(name, ftype))
+        ds_ogr = None
+
+        con = sqlite3.connect(gpkg_path)
+        try:
+            con.execute(
+                "CREATE TABLE chip_inputs (fid INTEGER PRIMARY KEY, chip_id TEXT, input TEXT, "
+                "step INTEGER, variant INTEGER, acq_start TEXT, acq_end TEXT, path TEXT)"
+            )
+            for s, year in enumerate((1990, 2000, 2025)):
+                con.execute(
+                    "INSERT INTO chip_inputs (chip_id, input, step, variant, acq_start, acq_end, path) "
+                    "VALUES ('c1', 'landsat', ?, 0, ?, ?, ?)",
+                    (s, f"{year}-01-01", f"{year}-12-31", f"inputs/landsat/c1_s{s}.tif"),
+                )
+            con.commit()
+        finally:
+            con.close()
+
+        self.iface = FakeIface()
+        self.plugin = ChipCheckerPlugin(self.iface)
+        self.plugin.initGui()
+        self.plugin.open_dataset(self.root)
+
+    def tearDown(self):
+        self.plugin.unload()
+        QgsProject.instance().clear()
+        self.tmp.cleanup()
+
+    def test_named_steps_display_switching_and_settings(self):
+        from rsgispy_chip_checker.ui.settings_dialog import SettingsDialog  # pylint: disable=import-outside-toplevel
+
+        dock = self.plugin.dock
+        self.assertFalse(dock.step_combo.isHidden())
+        items = [dock.step_combo.itemText(i) for i in range(dock.step_combo.count())]
+        self.assertEqual(items, ["auto (label period)", "1990 (step 0)", "2000 (step 1)",
+                                 "2025 (step 2)"])
+        self.assertEqual(self.plugin.session.state.image_step, 0)
+        self.assertEqual(self.plugin.layers.layers["image"].name(), "landsat (1990) c1")
+
+        self.plugin.apply_step(2)
+        self.assertEqual(self.plugin.cfg["image"]["step"], 2)
+        self.assertEqual(self.plugin.session.state.image_step, 2)
+        self.assertTrue(self.plugin.session.state.image_path.endswith("c1_s2.tif"))
+        self.assertEqual(self.plugin.layers.layers["image"].name(), "landsat (2025) c1")
+        self.assertEqual(dock.step_combo.currentData(), 2)
+
+        # Cycling band presets keeps the chosen step when the preset has step=None
+        self.plugin.cycle_preset()
+        self.assertEqual(self.plugin.cfg["image"]["step"], 2)
+        self.assertEqual(self.plugin.session.state.image_step, 2)
+
+        dlg = SettingsDialog(self.plugin.ds, self.plugin.cfg, "tester")
+        self.assertEqual(dlg.step_combo.currentData(), 2)
+        dlg.step_combo.setCurrentIndex(dlg.step_combo.findData(1))
+        dlg._accept()
+        self.assertEqual(dlg.cfg["image"]["step"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()

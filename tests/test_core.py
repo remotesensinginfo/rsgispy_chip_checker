@@ -210,5 +210,93 @@ class DatasetTests(unittest.TestCase):
         os.remove(path)
 
 
+class NamedStepsTests(unittest.TestCase):
+    def _make_dataset(self, root: str, steps_spec) -> str:
+        import sqlite3  # pylint: disable=import-outside-toplevel
+
+        spec = {
+            "type": "rsgispy_chip_dataset",
+            "id": "named_steps_test",
+            "index": "chips.gpkg",
+            "index_crs": "EPSG:4326",
+            "inputs": {
+                "landsat": {
+                    "dtype": "uint16",
+                    "nodata": 0,
+                    "steps": steps_spec,
+                    "bands": ["Blue", "Green", "Red"],
+                }
+            },
+            "targets": {
+                "cls": {
+                    "task": "segmentation",
+                    "nodata": 255,
+                    "classes": [{"value": 1, "name": "change", "colour": "#ff0000"}],
+                }
+            },
+        }
+        with open(os.path.join(root, "dataset.json"), "w", encoding="utf-8") as fh:
+            json.dump(spec, fh)
+        con = sqlite3.connect(os.path.join(root, "chips.gpkg"))
+        try:
+            con.execute("CREATE TABLE chips (fid INTEGER PRIMARY KEY, chip_id TEXT)")
+            con.execute(
+                "CREATE TABLE chip_inputs (fid INTEGER PRIMARY KEY, chip_id TEXT, input TEXT, "
+                "step INTEGER, variant INTEGER, acq_start TEXT, acq_end TEXT, path TEXT)"
+            )
+            con.execute("INSERT INTO chips (fid, chip_id) VALUES (1, 'c1')")
+            n_steps = len(steps_spec) if isinstance(steps_spec, list) else int(steps_spec or 1)
+            for s in range(max(1, n_steps)):
+                con.execute(
+                    "INSERT INTO chip_inputs (chip_id, input, step, variant, acq_start, acq_end, path) "
+                    "VALUES (?, 'landsat', ?, 0, ?, ?, ?)",
+                    ("c1", s, f"{1990 + s * 10}-01-01", f"{1990 + s * 10}-12-31",
+                     f"inputs/landsat/c1_s{s}.tif"),
+                )
+            con.commit()
+        finally:
+            con.close()
+        return root
+
+    def test_named_steps_list_and_lookup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self._make_dataset(tmp, ["1990", "2000", "2025"])
+            ds = ChipDataset(tmp)
+            inp = ds.inputs["landsat"]
+            self.assertEqual(inp.steps, 3)
+            self.assertEqual(inp.step_names, ["1990", "2000", "2025"])
+            self.assertEqual([b.name for b in inp.bands], ["Blue", "Green", "Red"])
+            self.assertEqual(inp.step_index("1990"), 0)
+            self.assertEqual(inp.step_index("2025"), 2)
+            self.assertEqual(inp.step_index(1), 1)
+            self.assertEqual(inp.step_index("1"), 1)
+            self.assertIsNone(inp.step_index(None))
+            with self.assertRaises(ChipDatasetError):
+                inp.step_index("1985")
+            with self.assertRaises(ChipDatasetError):
+                inp.step_index(5)
+            self.assertTrue(ds.input_path("c1", "landsat", step=2).endswith("c1_s2.tif"))
+            self.assertTrue(ds.input_path("c1", "landsat", step="2025").endswith("c1_s2.tif"))
+            row = ds.input_row("c1", "landsat", step="2000")
+            self.assertEqual(row["step"], 1)
+            cfg = default_config(ds)
+            self.assertEqual(cfg["image"]["input"], "landsat")
+            self.assertIsNone(cfg["image"]["step"])
+
+    def test_integer_and_empty_steps(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self._make_dataset(tmp, 3)
+            ds = ChipDataset(tmp)
+            inp = ds.inputs["landsat"]
+            self.assertEqual(inp.steps, 3)
+            self.assertEqual(inp.step_names, ["0", "1", "2"])
+            self.assertEqual(inp.step_label(1), "1")
+        with tempfile.TemporaryDirectory() as tmp:
+            self._make_dataset(tmp, [])
+            ds = ChipDataset(tmp)
+            self.assertEqual(ds.inputs["landsat"].steps, 1)
+            self.assertEqual(ds.inputs["landsat"].step_names, ["0"])
+
+
 if __name__ == "__main__":
     unittest.main()

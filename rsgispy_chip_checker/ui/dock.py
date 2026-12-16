@@ -70,6 +70,7 @@ class ReviewDock(QDockWidget):
     toolRequested = pyqtSignal(str)  # patch, polygon, delete, pan
     clearEditsRequested = pyqtSignal()
     presetChosen = pyqtSignal(str)
+    stepChosen = pyqtSignal(object)  # step index or None (auto)
     settingsRequested = pyqtSignal()
     labelOpacityChanged = pyqtSignal(float)
     cycleLabelRequested = pyqtSignal()
@@ -219,26 +220,35 @@ class ReviewDock(QDockWidget):
         dlay.addWidget(QLabel("Bands (B):"), 0, 0)
         dlay.addWidget(self.preset_combo, 0, 1)
         dlay.addWidget(settings_btn, 0, 2)
+        self.step_lbl = QLabel("Step:")
+        self.step_combo = QComboBox()
+        self.step_combo.setFocusPolicy(qt("FocusPolicy", "NoFocus"))
+        self.step_combo.activated.connect(
+            lambda i: self.stepChosen.emit(self.step_combo.itemData(i)))
+        dlay.addWidget(self.step_lbl, 1, 0)
+        dlay.addWidget(self.step_combo, 1, 1, 1, 2)
+        self.step_lbl.hide()
+        self.step_combo.hide()
         self.opacity_slider = QSlider(qt("Orientation", "Horizontal"))
         self.opacity_slider.setRange(0, 100)
         self.opacity_slider.setValue(70)
         self.opacity_slider.setFocusPolicy(qt("FocusPolicy", "NoFocus"))
         self.opacity_slider.valueChanged.connect(
             lambda v: self.labelOpacityChanged.emit(v / 100.0))
-        dlay.addWidget(QLabel("Label opacity:"), 1, 0)
-        dlay.addWidget(self.opacity_slider, 1, 1, 1, 2)
+        dlay.addWidget(QLabel("Label opacity:"), 2, 0)
+        dlay.addWidget(self.opacity_slider, 2, 1, 1, 2)
         cyc = _button("Switch label (L)", "Preview / automated / current label")
         cyc.clicked.connect(self.cycleLabelRequested.emit)
         tog = _button("Hide labels (T)", "Toggle labels and overlays to see the image")
         tog.clicked.connect(self.toggleLabelsRequested.emit)
-        dlay.addWidget(_flow_row([cyc, tog]), 2, 0, 1, 3)
+        dlay.addWidget(_flow_row([cyc, tog]), 3, 0, 1, 3)
         ctx = []
         for key, text in (("earth", "Google Earth"), ("maps", "Google Maps"),
                           ("wayback", "Esri Wayback")):
             btn = _button(text, "Open the chip centre in a web browser")
             btn.clicked.connect(lambda _=False, k=key: self.contextRequested.emit(k))
             ctx.append(btn)
-        dlay.addWidget(_flow_row(ctx), 3, 0, 1, 3)
+        dlay.addWidget(_flow_row(ctx), 4, 0, 1, 3)
         lay.addWidget(grp)
 
         # --- chip info --------------------------------------------------
@@ -501,6 +511,20 @@ class ReviewDock(QDockWidget):
         if active in names:
             self.preset_combo.setCurrentIndex(names.index(active))
         self.preset_combo.blockSignals(False)
+
+    def set_steps(self, inp: Any, active: Optional[int]) -> None:
+        multi = inp is not None and inp.steps > 1
+        self.step_lbl.setVisible(multi)
+        self.step_combo.setVisible(multi)
+        self.step_combo.blockSignals(True)
+        self.step_combo.clear()
+        if multi:
+            self.step_combo.addItem("auto (label period)", None)
+            for idx in range(inp.steps):
+                self.step_combo.addItem(inp.step_label(idx), idx)
+            pos = self.step_combo.findData(active)
+            self.step_combo.setCurrentIndex(max(pos, 0))
+        self.step_combo.blockSignals(False)
 
     def set_other_keys(self, html: str) -> None:
         self.keys_lbl.setText(html)

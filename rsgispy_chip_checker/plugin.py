@@ -202,6 +202,7 @@ class ChipCheckerPlugin:
         d.toolRequested.connect(self.set_tool)
         d.clearEditsRequested.connect(lambda: self._safe(self.clear_edits))
         d.presetChosen.connect(lambda n: self._safe(self.apply_preset, n))
+        d.stepChosen.connect(lambda s: self._safe(self.apply_step, s))
         d.settingsRequested.connect(lambda: self._safe(self.open_settings))
         d.labelOpacityChanged.connect(self.set_label_opacity)
         d.cycleLabelRequested.connect(lambda: self._safe(self.cycle_label))
@@ -363,6 +364,7 @@ class ChipCheckerPlugin:
         self.dock.set_target(tgt, labels)
         self.dock.set_quick_notes(cfg.get("quick_notes", []))
         self.dock.set_presets(list(cfg.get("presets", {}).keys()), cfg.get("active_preset"))
+        self._sync_step_dock()
         self.dock.opacity_slider.blockSignals(True)
         self.dock.opacity_slider.setValue(int(round(100 * float(cfg.get("label_opacity", 0.7)))))
         self.dock.opacity_slider.blockSignals(False)
@@ -397,6 +399,7 @@ class ChipCheckerPlugin:
             self.ds.close()
         self.ds = None
         if self.dock is not None:
+            self.dock.set_steps(None, None)
             self.dock.show_label(_Empty())
         self.status_lbl.setText("  no dataset  ")
         self._set_enabled(False)
@@ -681,11 +684,39 @@ class ChipCheckerPlugin:
     # ------------------------------------------------------------------
     # Display
     # ------------------------------------------------------------------
+    def _sync_step_dock(self) -> None:
+        if self.ds is None or self.dock is None:
+            return
+        img = self.cfg.get("image", {})
+        inp = self.ds.inputs.get(img.get("input"))
+        step = img.get("step")
+        try:
+            active = inp.step_index(step) if inp is not None else None
+        except ChipDatasetError:
+            active = None
+        self.dock.set_steps(inp, active)
+
+    def apply_step(self, step: Optional[int]) -> None:
+        if self.session is None:
+            return
+        self.cfg.setdefault("image", {})["step"] = step
+        self.save_cfg()
+        if self.layers is not None:
+            self.session.reload_image()
+            self.layers.restyle_image()
+        self._sync_step_dock()
+        self.canvas.setFocus()
+
     def apply_preset(self, name: str) -> None:
         pre = self.cfg.get("presets", {}).get(name)
         if not pre:
             return
-        self.cfg["image"] = dict(pre)
+        old_img = self.cfg.get("image", {})
+        img = dict(pre)
+        if img.get("step") is None and img.get("input") == old_img.get("input") and \
+                old_img.get("step") is not None:
+            img["step"] = old_img["step"]
+        self.cfg["image"] = img
         self.cfg["active_preset"] = name
         self.save_cfg()
         self._ensure_dataset_stats()
@@ -693,6 +724,7 @@ class ChipCheckerPlugin:
             self.session._load_state()  # image path may depend on the input
             self.layers.restyle_image()
         self.dock.set_presets(list(self.cfg.get("presets", {}).keys()), name)
+        self._sync_step_dock()
         self.canvas.setFocus()
 
     def cycle_preset(self) -> None:
@@ -759,6 +791,7 @@ class ChipCheckerPlugin:
         self.dock.set_quick_notes(self.cfg.get("quick_notes", []))
         self.dock.set_presets(list(self.cfg.get("presets", {}).keys()),
                               self.cfg.get("active_preset"))
+        self._sync_step_dock()
         if self.layers is not None:
             self.layers.update_basemap()
         pos = self.session.pos
