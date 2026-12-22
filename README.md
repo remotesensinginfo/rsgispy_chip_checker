@@ -11,6 +11,12 @@ installation inside QGIS. Statuses go into the `target_<name>` layer, where
 the index's triggers log every change in `review_log`. Corrections go into the
 `label_edits` layer, so rsgispy's own tools carry on from there.
 
+![The Chip Checker plugin in QGIS: the navigation toolbar at the top, a chip with its label over a satellite composite in the map, and the review panel on the right](docs/images/chip_checker_qgis.webp)
+
+*Reviewing mangrove change labels: the toolbar steps through the chips, the
+dashed yellow box is the chip being checked, and the panel on the right holds
+the decision buttons, class key, display options and progress.*
+
 ## Install
 
 Build the zip and install it with *Plugins ▸ Manage and Install Plugins ▸
@@ -26,6 +32,113 @@ path shown):
 ```bash
 ln -s "$PWD/rsgispy_chip_checker" "$HOME/Library/Application Support/QGIS/QGIS3/profiles/default/python/plugins/rsgispy_chip_checker"
 ```
+
+## Create chips to review
+
+The plugin opens chip datasets made with
+[rsgispy](https://github.com/remotesensinginfo/rsgispy) (0.8.0 or later). Run
+this in the Python environment where rsgispy is installed, not in QGIS. You
+need:
+
+* an **image** covering your study area (here a Sentinel-2 composite with
+  blue, green, red and NIR bands);
+* an existing **classification** to use as the automated labels (here a
+  mangrove map where 1 = mangrove);
+* a **vector file** of polygons for the areas to cover with chips.
+
+```python
+from rsgispy.ml import chips
+
+# 1. Describe the dataset: chip grid, image bands, classes and label source
+spec = {
+    "id": "my_chips",
+    "title": "Mangrove extent chips",
+    "license": "CC-BY-4.0",
+    "grid": {"res": 10.0, "chip_width": 256, "chip_height": 256},
+    "inputs": {
+        "s2": {
+            "description": "Sentinel-2 composite",
+            "dtype": "uint16",
+            "nodata": 0,
+            "bands": [  # in the order they are in the image
+                {"name": "blue", "common_name": "blue", "scale": 0.0001},
+                {"name": "green", "common_name": "green", "scale": 0.0001},
+                {"name": "red", "common_name": "red", "scale": 0.0001},
+                {"name": "nir", "common_name": "nir", "scale": 0.0001},
+            ],
+        }
+    },
+    "targets": {
+        "mangrove": {
+            "task": "segmentation",
+            "description": "Mangrove extent",
+            "nodata": 255,
+            "ignore_value": 255,
+            "classes": [
+                {"value": 0, "name": "other", "colour": "#d9d9d9"},
+                {"value": 1, "name": "mangrove", "colour": "#1a9850"},
+            ],
+            "auto_sources": {
+                "map2020": {
+                    "uri": "/data/mangrove_2020.tif",
+                    "title": "Mangrove map, 2020",
+                    "valid_start": "2020-01-01",
+                    "valid_end": "2020-12-31",
+                    # map value -> class value; "*" is every other value
+                    "class_map": {"1": 1, "*": 0},
+                }
+            },
+        }
+    },
+}
+ds = chips.create_chip_dataset("my_chips", spec)
+
+# 2. Choose where the chips go
+chips.chips_from_aoi(ds, "/data/aoi.gpkg")
+
+# 3. Cut the image chips
+chips.assign_input_sources(ds, "s2", "/data/s2_2020.tif",
+                           dates=("2020-01-01", "2020-12-31"))
+chips.extract_input_chips(ds, "s2")
+
+# 4. Cut the automated labels (all start as "unchecked")
+chips.extract_auto_labels(ds, "mangrove", "map2020")
+
+# 5. Check the dataset; an empty table means no problems were found
+print(chips.validate_chip_dataset(ds))
+```
+
+Then open the `my_chips` folder in the plugin.
+
+Some things to know when setting up your own dataset:
+
+* **Paths.** Give the full path of the label map (`uri`): a relative path is
+  read from the dataset folder.
+* **Speed.** For many chips, add `n_jobs=4` (or `-1` for every core) to the two
+  `extract_` calls. In a script, the code must then be under
+  `if __name__ == "__main__":`.
+* **Where chips go.** `chips_from_aoi` tiles polygons.
+  `chips_from_points` centres a chip on each of your points, and
+  `chips_from_class_sample` takes a random sample from each class of a map, so
+  rare classes are well represented.
+* **What the plugin shows.** Class names, colours and descriptions come
+  from `classes`, and the ready-made band combinations from the band `name` or
+  `common_name` (`red`, `green`, `blue`, `nir`, `swir16`).
+* **Cut the image chips.** Keep the `extract_input_chips` call in step 3. It
+  writes a small image file for each chip; without it, chips refer to the full
+  source image.
+* **Labels for you to fill in.** To have pixels labelled by hand, map them
+  to the ignore value (e.g. `"2": 255` in `class_map`). The plugin highlights
+  them and counts how many still need a class.
+* **Drawing polygons** needs a `segmentation` target. Labels of other tasks
+  can only be accepted, rejected or marked uncertain.
+* **Review order.** Labels are shown by `chip_id` unless the `priority`
+  column of the `target_<name>` layer is set (highest first).
+
+The rsgispy documentation has a
+[full worked example](https://rsgispy.readthedocs.io/en/latest/guides/cnn_training_chips.html),
+from creating chips to training a CNN, and the
+[format specification](https://rsgispy.readthedocs.io/en/latest/formats/chip_dataset.html).
 
 ## Use
 
@@ -76,7 +189,8 @@ ln -s "$PWD/rsgispy_chip_checker" "$HOME/Library/Application Support/QGIS/QGIS3/
   be drawn under the cursor are greyed out. A counter shows the pixels still
   without a class.
 * **Other layers**: a key for the paletted overlays.
-* **Display**: band presets, label opacity, and links that open the chip
+* **Display**: band presets, the time step to show (for images with more than
+  one), label opacity, and links that open the chip
   centre in Google Earth, Google Maps or Esri Wayback.
 * **Chip information**: chip and label attributes, including the `user_*`
   columns, and the label's review history.
