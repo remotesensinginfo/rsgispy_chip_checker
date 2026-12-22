@@ -19,15 +19,32 @@ the decision buttons, class key, display options and progress.*
 
 ## Install
 
-Build the zip and install it with *Plugins ▸ Manage and Install Plugins ▸
-Install from ZIP*:
+### From the QGIS plugin repository
+
+Once the plugin is listed in the QGIS plugin repository, open *Plugins ▸
+Manage and Install Plugins*, search for **RSGISPy Chip Checker** and click
+*Install Plugin*.
+
+### From a zip file
+
+The plugin can also be installed in QGIS with the *Install from ZIP* option:
+
+1. Download `rsgispy_chip_checker_v<version>.zip` from the
+   [releases page](https://github.com/remotesensinginfo/rsgispy_chip_checker/releases).
+   Don't unzip it.
+2. In QGIS, open *Plugins ▸ Manage and Install Plugins ▸ Install from ZIP*.
+3. Choose the zip file and click *Install Plugin*.
+
+To build the zip yourself from a copy of this repository (it is written to
+`dist/`):
 
 ```bash
 ./scripts/package.sh
 ```
 
-For development, link the plugin folder into your QGIS profile instead (macOS
-path shown):
+### For development
+
+Link the plugin folder into your QGIS profile (macOS path shown):
 
 ```bash
 ln -s "$PWD/rsgispy_chip_checker" "$HOME/Library/Application Support/QGIS/QGIS3/profiles/default/python/plugins/rsgispy_chip_checker"
